@@ -92,7 +92,9 @@ function loginView(msg=''){
   app.innerHTML = `<div class="top"><div class="brand"><div class="logo">CT</div><h1>متابعة العملاء</h1></div></div>
   <form id="lf" class="card"><label>البريد الإلكتروني<input name="email" type="email" required autocomplete="email"></label>
   <label>كلمة المرور<input name="pw" type="password" minlength="6" required autocomplete="current-password"></label>
-  <div id="msg">${esc(msg)}</div><div class="acts"><button class="btn p">دخول</button></div></form>`;
+  <div id="msg">${esc(msg)}</div><div class="acts"><button class="btn p">دخول</button></div></form>
+  <div class="card"><button class="btn" id="gg" type="button">الدخول بحساب جوجل</button></div>`;
+  $('#gg').onclick = async () => { const { error } = await sb.auth.signInWithOAuth({ provider:'google', options:{ redirectTo: location.origin } }); if(error) loginView(ERR(error.message)); };
   $('#lf').onsubmit = async e => { e.preventDefault(); const f = new FormData(e.target);
     const { error } = await sb.auth.signInWithPassword({ email:f.get('email'), password:f.get('pw') });
     error ? loginView(ERR(error.message)) : loadAll(); };

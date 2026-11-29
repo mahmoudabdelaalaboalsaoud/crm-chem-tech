@@ -61,14 +61,17 @@ const COUNTRY_CODE = '20';
 // =====================
 const BASE_ST = ['عميل محتمل','جديد','مهتم','عرض سعر','تفاوض','تم البيع','خسارة'];
 const BASE_TY = ['مكالمة','زيارة','واتساب','إيميل'];
+const BASE_RO = ['مدير المعمل','مسؤول مشتريات','مدير الجودة','رئيس القسم','مدير المستشفى','فني معمل','صاحب القرار'];
 const SC = {'عميل محتمل':'lead','جديد':'new','مهتم':'int','عرض سعر':'quo','تفاوض':'neg','تم البيع':'won','خسارة':'lost'};
 const col = s => `var(--c-${SC[s]||'x'})`;
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today = () => new Date().toLocaleDateString('en-CA');
-let customers = [], view = 'all', q = '', st = '';
+let customers = [], contacts = [], contactsOk = true, view = 'all', q = '', st = '';
 const allSt = () => [...new Set([...BASE_ST, ...customers.map(c => c.status).filter(Boolean)])];
+const contactsOf = id => contacts.filter(p => p.customer_id === id);
+const summary = (c, cts, logs) => [`العميل: ${c.name}`, c.company && `الشركة: ${c.company}`, c.city && `المدينة: ${c.city}`, c.phone && `الهاتف: ${c.phone}`, `الحالة: ${c.status}`, c.next_follow_up && `المتابعة القادمة: ${c.next_follow_up}`, c.notes && `ملاحظات: ${c.notes}`, cts.length && '\nالأشخاص المسؤولون:', ...cts.map(p => '- ' + [p.name, p.role, p.phone, p.location, p.notes].filter(Boolean).join(' | ')), logs.length && '\nآخر المتابعات:', ...logs.slice(0,5).map(l => `- ${(l.created_at||'').slice(0,10)} ${l.type}: ${l.note||''}`)].filter(Boolean).join('\n');
 const mapUrl = c => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([c.name,c.company,c.city].filter(Boolean).join(' '));
 const wa = p => { let d = String(p||'').replace(/\D/g,''); if(d.startsWith('00')) d = d.slice(2); else if(d.startsWith('0')) d = COUNTRY_CODE + d.slice(1); return 'https://wa.me/' + d; };
 const unit = k => k===1?'يوم':k===2?'يومين':k<=10?k+' أيام':k+' يومًا';
@@ -99,15 +102,18 @@ async function loadAll(){
   if(!customers.length) app.innerHTML = '<div class="empty">جاري التحميل…</div>';
   const { data, error } = await sb.from('customers').select('*').order('next_follow_up',{ascending:true,nullsFirst:false});
   if(error){ app.innerHTML = `<div class="card">تعذر تحميل البيانات: ${esc(error.message)}</div>`; return; }
-  customers = data; render();
+  customers = data;
+  const cr = await sb.from('contacts').select('*').order('created_at'); contactsOk = !cr.error; contacts = cr.error ? [] : cr.data;
+  render();
 }
 
 function render(){
   const t = today(), open = c => !['تم البيع','خسارة'].includes(c.status);
   const due = c => c.next_follow_up && c.next_follow_up <= t && open(c);
   const late = c => c.next_follow_up && c.next_follow_up < t && open(c);
+  const hit = v => (v||'').toLowerCase().includes(q.toLowerCase());
   const list = customers.filter(c => (view==='all' || (view==='due' && due(c)) || (view==='won' && c.status==='تم البيع')) && (!st || c.status===st) &&
-    (!q || [c.name,c.company,c.phone,c.city].some(v => (v||'').toLowerCase().includes(q.toLowerCase()))));
+    (!q || [c.name,c.company,c.phone,c.city].some(hit) || contactsOf(c.id).some(p => [p.name,p.role,p.phone].some(hit))));
   const stat = (k,n,l,c) => `<button class="stat ${view===k?'on':''}" data-v="${k}"><b style="color:${c||'var(--fg)'}">${n}</b>${l}</button>`;
   app.innerHTML = `<div class="top"><div class="brand"><div class="logo">CT</div><h1>متابعة العملاء</h1></div>
   <div class="acts"><button class="btn p" id="add">+ عميل</button><button class="btn" id="im">استيراد</button><button class="btn" id="xl">تصدير Excel</button><input type="file" id="fi" class="hide" accept=".xlsx,.xls,.csv"><button class="btn" id="out">خروج</button></div></div>
@@ -116,6 +122,7 @@ function render(){
   ${list.length ? list.map(c => `<div class="card c" style="--sc:${col(c.status)}"><div class="row"><div class="who"><div class="av">${esc([...(c.name||'?')][0])}</div><div><h2>${esc(c.name)}</h2><span class="muted">${esc([c.company,c.city].filter(Boolean).join(' - '))}</span></div></div>
     <span class="pill st">${esc(c.status)}</span></div>
     <div class="row"><span class="muted" dir="ltr">${esc(c.phone)}</span>${c.next_follow_up?`<span class="pill ${late(c)?'late':''}" title="${c.next_follow_up}">متابعة: ${rel(c.next_follow_up)}</span>`:''}</div>
+    ${contactsOf(c.id).length?`<div class="muted">👤 ${contactsOf(c.id).slice(0,2).map(p => esc((p.role?p.role+': ':'')+p.name)).join(' · ')}${contactsOf(c.id).length>2?' +'+(contactsOf(c.id).length-2):''}</div>`:''}
     <div class="acts">${c.phone?`<a class="btn s" href="tel:${esc(c.phone)}">اتصال</a><a class="btn s" target="_blank" rel="noopener" href="${wa(c.phone)}">واتساب</a>`:''}<a class="btn s" target="_blank" rel="noopener" href="${mapUrl(c)}">📍 الخريطة</a><button class="btn s p" data-id="${c.id}">فتح وتسجيل متابعة</button></div></div>`).join('')
     : '<div class="card empty">لا يوجد عملاء هنا.<br>اضغط "+ عميل" لإضافة أول عميل.</div>'}`;
   $('#add').onclick = () => openCustomer();
@@ -132,7 +139,8 @@ async function importFile(e){
   if(!window.XLSX) return alert('مكتبة Excel لم تتحمل. تأكد من الإنترنت.');
   try{
     const wb = XLSX.read(await f.arrayBuffer(), { type:'array' });
-    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval:'', raw:false });
+    const sheet = n => wb.Sheets[n] ? XLSX.utils.sheet_to_json(wb.Sheets[n], { defval:'', raw:false }) : [];
+    const rows = wb.Sheets['العملاء'] ? sheet('العملاء') : sheet(wb.SheetNames[0]);
     const g = (r,k) => String(r[k] ?? '').trim();
     const seen = new Set(customers.map(c => c.name + '|' + (c.city||'')));
     const out = []; let skip = 0;
@@ -147,9 +155,16 @@ async function importFile(e){
     }
     if(!out.length) return alert(skip ? 'كل العملاء موجودون بالفعل ('+skip+').' : 'لم أجد صفوفًا صالحة. تأكد من عناوين الأعمدة (الاسم، المدينة، الحالة...).');
     if(!confirm('سيتم استيراد '+out.length+' عميل'+(skip?' (وتخطي '+skip+' مكرر)':'')+'. متابعة؟')) return;
-    const r = await sb.from('customers').insert(out);
+    const r = await sb.from('customers').insert(out).select('id,name,city');
     if(r.error) return alert('تعذر الاستيراد: '+r.error.message);
-    alert('تم استيراد '+out.length+' عميل ✅'); loadAll();
+    const ids = Object.fromEntries(r.data.map(c => [c.name+'|'+(c.city||''), c.id]));
+    const k = x => g(x,'العميل') + '|' + g(x,'المدينة');
+    const cts = sheet('الأشخاص المسؤولون').map(x => ({ customer_id:ids[k(x)], name:g(x,'الاسم'), role:g(x,'الوظيفة')||null, phone:g(x,'الهاتف')||null, location:g(x,'مكانه في الجهة')||null, notes:g(x,'ملاحظات')||null })).filter(x => x.customer_id && x.name);
+    const ints = sheet('سجل المتابعات').map(x => ({ customer_id:ids[k(x)], type:g(x,'النوع')||'مكالمة', note:g(x,'التفاصيل')||null, created_at:/^\d{4}-\d{2}-\d{2}$/.test(g(x,'التاريخ'))?g(x,'التاريخ'):undefined })).filter(x => x.customer_id);
+    let extra = '';
+    if(cts.length){ const e1 = await sb.from('contacts').insert(cts); extra += e1.error ? ' (تعذر استيراد الأشخاص: '+e1.error.message+')' : ' + '+cts.length+' شخص'; }
+    if(ints.length){ const e2 = await sb.from('interactions').insert(ints); extra += e2.error ? ' (تعذر استيراد المتابعات)' : ' + '+ints.length+' متابعة'; }
+    alert('تم استيراد '+out.length+' عميل'+extra+' ✅'); loadAll();
   }catch(err){ alert('تعذر قراءة الملف: '+err.message); }
   finally{ e.target.value = ''; }
 }
@@ -159,12 +174,14 @@ async function exportXlsx(){
   const r = await sb.from('interactions').select('*').order('created_at',{ascending:false});
   const names = Object.fromEntries(customers.map(c => [c.id, c.name]));
   const s1 = customers.map(c => ({'الاسم':c.name,'الشركة':c.company,'المدينة':c.city,'الهاتف':c.phone,'الحالة':c.status,'المتابعة القادمة':c.next_follow_up,'ملاحظات':c.notes,'تاريخ الإضافة':(c.created_at||'').slice(0,10)}));
-  const s2 = (r.data||[]).map(l => ({'العميل':names[l.customer_id]||'','النوع':l.type,'التفاصيل':l.note,'التاريخ':(l.created_at||'').slice(0,10)}));
+  const cityOf = Object.fromEntries(customers.map(c => [c.id, c.city||'']));
+  const s3 = contacts.map(p => ({'العميل':names[p.customer_id]||'','المدينة':cityOf[p.customer_id]||'','الاسم':p.name,'الوظيفة':p.role,'الهاتف':p.phone,'مكانه في الجهة':p.location,'ملاحظات':p.notes}));
+  const s2 = (r.data||[]).map(l => ({'العميل':names[l.customer_id]||'','المدينة':cityOf[l.customer_id]||'','النوع':l.type,'التفاصيل':l.note,'التاريخ':(l.created_at||'').slice(0,10)}));
   const wb = XLSX.utils.book_new(); wb.Workbook = { Views:[{ RTL:true }] };
   const a = XLSX.utils.json_to_sheet(s1), b = XLSX.utils.json_to_sheet(s2);
   a['!cols'] = [{wch:22},{wch:20},{wch:14},{wch:16},{wch:12},{wch:16},{wch:30},{wch:14}];
-  b['!cols'] = [{wch:22},{wch:12},{wch:40},{wch:14}];
-  XLSX.utils.book_append_sheet(wb, a, 'العملاء'); XLSX.utils.book_append_sheet(wb, b, 'سجل المتابعات');
+  b['!cols'] = [{wch:22},{wch:14},{wch:12},{wch:40},{wch:14}];
+  XLSX.utils.book_append_sheet(wb, a, 'العملاء'); XLSX.utils.book_append_sheet(wb, b, 'سجل المتابعات'); const c3 = XLSX.utils.json_to_sheet(s3); c3['!cols'] = [{wch:22},{wch:14},{wch:20},{wch:16},{wch:16},{wch:26},{wch:40}]; XLSX.utils.book_append_sheet(wb, c3, 'الأشخاص المسؤولون');
   XLSX.writeFile(wb, 'customers-' + today() + '.xlsx');
 }
 
@@ -173,13 +190,22 @@ async function openCustomer(id){
   let logs = [];
   if(id){ const r = await sb.from('interactions').select('*').eq('customer_id',id).order('created_at',{ascending:false}); logs = r.data || []; }
   const types = [...new Set([...BASE_TY, ...logs.map(l => l.type).filter(Boolean)])];
+  const cts = contactsOf(id), roles = [...new Set([...BASE_RO, ...contacts.map(p => p.role).filter(Boolean)])];
+  const ctHtml = id ? `<hr style="border:0;border-top:1px solid var(--line);margin:14px 0"><h2>الأشخاص المسؤولون</h2>${contactsOk?'':'<p class="muted">لتفعيل هذه الميزة شغّل كود SQL الخاص بجدول الأشخاص في Supabase.</p>'}
+  <div>${cts.map(p => `<div class="card" style="margin:6px 0"><div class="row"><b>${esc(p.name)}</b>${p.role?`<span class="pill">${esc(p.role)}</span>`:''}</div>${p.phone?`<span class="muted" dir="ltr">${esc(p.phone)}</span>`:''}${p.location?`<div class="muted">📌 ${esc(p.location)}</div>`:''}${p.notes?`<div>${esc(p.notes)}</div>`:''}
+  <div class="acts">${p.phone?`<a class="btn s" href="tel:${esc(p.phone)}">اتصال</a><a class="btn s" target="_blank" rel="noopener" href="${wa(p.phone)}">واتساب</a>`:''}<button class="btn s" type="button" data-pe="${p.id}">تعديل</button><button class="btn s" type="button" data-pd="${p.id}" style="color:var(--bad)">حذف</button></div></div>`).join('') || '<p class="muted">لا يوجد أشخاص مسجلون بعد.</p>'}</div>
+  <form id="pf"><div class="g2"><label>الاسم<input name="name" required></label><label>الوظيفة${selNew('role', ['', ...roles], '', 'وظيفة')}</label>
+  <label>الهاتف<input name="phone" type="tel" dir="ltr"></label><label>مكانه في الجهة<input name="location" placeholder="مثال: معمل الكيمياء، الدور الثاني"></label></div>
+  <label>ملاحظات (أسلوبه، أفضل وقت للتواصل...)<textarea name="notes" rows="2"></textarea></label>
+  <div class="acts"><button class="btn p" id="pb">إضافة شخص</button><button class="btn hide" type="button" id="pc">إلغاء التعديل</button></div></form>` : '';
   dlg.innerHTML = `<form id="cf"><h2>${id?'بيانات العميل':'عميل جديد'}</h2>
   <label>الاسم<input name="name" required value="${esc(c.name)}"></label>
   <div class="g2"><label>الشركة<input name="company" value="${esc(c.company)}"></label><label>المدينة<input name="city" value="${esc(c.city)}"></label>
   <label>الهاتف<input name="phone" type="tel" dir="ltr" value="${esc(c.phone)}"></label><label>الحالة${selNew('status', allSt(), c.status||'جديد', 'حالة')}</label></div>
   <label>موعد المتابعة القادمة<input name="next_follow_up" type="date" value="${c.next_follow_up||''}"></label>
   <label>ملاحظات<textarea name="notes" rows="2">${esc(c.notes)}</textarea></label>
-  <div class="acts"><button class="btn p">حفظ</button><button class="btn" type="button" id="cl">إغلاق</button>${id?'<button class="btn s" type="button" id="del" style="margin-inline-start:auto;color:var(--bad)">حذف العميل</button>':''}</div></form>
+  <div class="acts"><button class="btn p">حفظ</button><button class="btn" type="button" id="cl">إغلاق</button>${id?'<button class="btn" type="button" id="sh">مشاركة ملخص</button>':''}${id?'<button class="btn s" type="button" id="del" style="margin-inline-start:auto;color:var(--bad)">حذف العميل</button>':''}</div></form>
+  ${ctHtml}
   ${id?`<hr style="border:0;border-top:1px solid var(--line);margin:14px 0"><form id="lg"><h2>تسجيل متابعة</h2>
   <div class="g2"><label>النوع${selNew('type', types, types[0], 'نوع')}</label><label>المتابعة القادمة<input name="next" type="date"></label></div>
   <label>الحالة بعد المتابعة${selNew('lstatus', allSt(), c.status||'جديد', 'حالة')}</label>
@@ -192,6 +218,20 @@ async function openCustomer(id){
     const r = id ? await sb.from('customers').update(v).eq('id',id) : await sb.from('customers').insert(v);
     if(r.error){ btn.disabled = false; return alert('تعذر الحفظ: '+r.error.message); } dlg.close(); loadAll(); };
   if(id){
+    let editing = null; const pf = $('#pf'), F = pf.elements;
+    pf.onsubmit = async e => { e.preventDefault(); const btn = $('#pb'); btn.disabled = true;
+      const v = Object.fromEntries(new FormData(pf)); pick(v,'role'); v.role = v.role || null;
+      ['phone','location','notes'].forEach(k => v[k] = (v[k]||'').trim() || null);
+      const r = editing ? await sb.from('contacts').update(v).eq('id', editing) : await sb.from('contacts').insert({ ...v, customer_id:id });
+      if(r.error){ btn.disabled = false; return alert('تعذر الحفظ: '+r.error.message); }
+      dlg.close(); await loadAll(); openCustomer(id); };
+    dlg.querySelectorAll('[data-pe]').forEach(b => b.onclick = () => { const p = contacts.find(x => x.id === b.dataset.pe); editing = p.id;
+      F['name'].value = p.name; F['phone'].value = p.phone||''; F['location'].value = p.location||''; F['notes'].value = p.notes||''; F['role'].value = p.role||'';
+      $('#pb').textContent = 'حفظ التعديل'; $('#pc').classList.remove('hide'); pf.scrollIntoView({ behavior:'smooth', block:'center' }); });
+    $('#pc').onclick = () => { editing = null; pf.reset(); $('#pb').textContent = 'إضافة شخص'; $('#pc').classList.add('hide'); };
+    dlg.querySelectorAll('[data-pd]').forEach(b => b.onclick = async () => { if(!confirm('حذف هذا الشخص؟')) return; await sb.from('contacts').delete().eq('id', b.dataset.pd); dlg.close(); await loadAll(); openCustomer(id); });
+    $('#sh').onclick = async () => { const text = summary(c, cts, logs);
+      if(navigator.share){ try{ await navigator.share({ text }); }catch(_){} } else { await navigator.clipboard.writeText(text); alert('تم نسخ الملخص'); } };
     $('#del').onclick = async () => { if(!confirm('حذف العميل وكل سجله نهائياً؟')) return; await sb.from('customers').delete().eq('id',id); dlg.close(); loadAll(); };
     $('#lg').onsubmit = async e => { e.preventDefault(); const btn = e.submitter; btn.disabled = true; const f = Object.fromEntries(new FormData(e.target)); pick(f,'type'); pick(f,'lstatus');
       const r = await sb.from('interactions').insert({ customer_id:id, type:f.type || 'مكالمة', note:f.note });

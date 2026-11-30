@@ -46,6 +46,31 @@ form{display:flex;flex-direction:column;gap:10px}.g2{display:grid;grid-template-
 .hide{display:none}#msg{color:var(--bad);min-height:1.4em}
 .empty{text-align:center;padding:2rem 1rem;color:var(--muted)}
 @media(max-width:420px){.g2{grid-template-columns:1fr}}
+
+#app{padding-bottom:88px}
+.top{padding-bottom:6px}.top h1{font-size:1.2rem}
+.menu{position:relative}.menu summary{list-style:none;cursor:pointer;padding:.35rem .9rem;font-size:1.2rem;line-height:1.3}.menu summary::-webkit-details-marker{display:none}
+.pop{position:absolute;inset-inline-end:0;top:calc(100% + 6px);z-index:20;display:flex;flex-direction:column;gap:6px;padding:8px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 20px #0004;min-width:150px}
+.dash{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:.6rem .75rem;display:flex;flex-direction:column;gap:8px}
+.dh{display:flex;justify-content:space-between;align-items:center}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.kpi{background:var(--soft);border-radius:10px;padding:.35rem .4rem;text-align:center;font-size:.75rem;color:var(--muted);line-height:1.3}
+.kpi b{display:block;font-size:1.35rem;color:var(--fg)}.kpi.bad b{color:var(--bad)}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+.chip{flex:none;display:flex;align-items:center;gap:6px;padding:.2rem .65rem;border-radius:999px;border:1px solid var(--line);background:var(--surface);cursor:pointer;font-size:.85rem}
+.chip i{width:9px;height:9px;border-radius:50%;background:var(--sc)}.chip.on{border-color:var(--sc);background:color-mix(in srgb,var(--sc) 14%,transparent)}
+.tabs{display:flex;gap:6px;overflow-x:auto}
+.tab{flex:1;padding:.4rem .5rem;border-radius:10px;border:1px solid var(--line);background:var(--surface);cursor:pointer;font-size:.9rem;white-space:nowrap}
+.tab span{color:var(--muted);font-size:.8rem}.tab.on{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}.tab.on span{color:var(--on)}
+.cc{padding:.55rem .75rem;gap:4px;cursor:pointer}
+.row1{display:flex;align-items:center;gap:10px}.meta{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.35}
+.nm{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:.97rem}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.cc .av{width:34px;height:34px;font-size:.95rem}.pill{white-space:nowrap}
+.row2{display:flex;align-items:center;gap:8px}.row2 .muted{flex:1;font-size:.82rem}
+.ico{display:flex;gap:6px;margin-inline-start:auto}
+.ico a{width:36px;height:36px;display:grid;place-items:center;border:1px solid var(--line);border-radius:10px;text-decoration:none;background:var(--bg)}
+.fab{position:fixed;inset-inline-start:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:15;padding:.75rem 1.2rem;border-radius:999px;border:0;background:var(--accent);color:var(--on);font-weight:700;box-shadow:0 4px 14px #0005;cursor:pointer}
 </style>
 </head>
 <body>
@@ -68,8 +93,12 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = s => document.querySelector(s), app = $('#app'), dlg = $('#dlg');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today = () => new Date().toLocaleDateString('en-CA');
-let customers = [], contacts = [], contactsOk = true, view = 'all', q = '', st = '';
+let customers = [], contacts = [], contactsOk = true, view = 'all', q = '', st = '', firstLoaded = false;
+let dashOpen = (() => { try{ return localStorage.getItem('dash') !== '0'; }catch(e){ return true; } })();
 const allSt = () => [...new Set([...BASE_ST, ...customers.map(c => c.status).filter(Boolean)])];
+const isOpen = c => !['تم البيع','خسارة'].includes(c.status);
+const isDue = c => c.next_follow_up && c.next_follow_up <= today() && isOpen(c);
+const isLate = c => c.next_follow_up && c.next_follow_up < today() && isOpen(c);
 const contactsOf = id => contacts.filter(p => p.customer_id === id);
 const summary = (c, cts, logs) => [`العميل: ${c.name}`, c.company && `الشركة: ${c.company}`, c.city && `المدينة: ${c.city}`, c.phone && `الهاتف: ${c.phone}`, `الحالة: ${c.status}`, c.next_follow_up && `المتابعة القادمة: ${c.next_follow_up}`, c.notes && `ملاحظات: ${c.notes}`, cts.length && '\nالأشخاص المسؤولون:', ...cts.map(p => '- ' + [p.name, p.role, p.phone, p.location, p.notes].filter(Boolean).join(' | ')), logs.length && '\nآخر المتابعات:', ...logs.slice(0,5).map(l => `- ${(l.created_at||'').slice(0,10)} ${l.type}: ${l.note||''}`)].filter(Boolean).join('\n');
 const mapUrl = c => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([c.name,c.company,c.city].filter(Boolean).join(' '));
@@ -106,34 +135,69 @@ async function loadAll(){
   if(error){ app.innerHTML = `<div class="card">تعذر تحميل البيانات: ${esc(error.message)}</div>`; return; }
   customers = data;
   const cr = await sb.from('contacts').select('*').order('created_at'); contactsOk = !cr.error; contacts = cr.error ? [] : cr.data;
+  if(!firstLoaded){ firstLoaded = true; view = customers.some(isDue) ? 'due' : 'all'; }
   render();
 }
 
 function render(){
-  const t = today(), open = c => !['تم البيع','خسارة'].includes(c.status);
-  const due = c => c.next_follow_up && c.next_follow_up <= t && open(c);
-  const late = c => c.next_follow_up && c.next_follow_up < t && open(c);
+  const t = today(), n = fn => customers.filter(fn).length;
   const hit = v => (v||'').toLowerCase().includes(q.toLowerCase());
-  const list = customers.filter(c => (view==='all' || (view==='due' && due(c)) || (view==='won' && c.status==='تم البيع')) && (!st || c.status===st) &&
+  const wk = new Date(Date.now() + 7*864e5).toLocaleDateString('en-CA');
+  const list = customers.filter(c =>
+    (view==='all' || (view==='due' && isDue(c)) || (view==='lead' && c.status==='عميل محتمل') || (view==='won' && c.status==='تم البيع')) &&
+    (!st || c.status===st) &&
     (!q || [c.name,c.company,c.phone,c.city].some(hit) || contactsOf(c.id).some(p => [p.name,p.role,p.phone].some(hit))));
-  const stat = (k,n,l,c) => `<button class="stat ${view===k?'on':''}" data-v="${k}"><b style="color:${c||'var(--fg)'}">${n}</b>${l}</button>`;
+  const lateN = n(isLate), counts = {};
+  customers.forEach(c => counts[c.status] = (counts[c.status]||0) + 1);
+  const tab = (k,l,cnt) => `<button class="tab ${view===k?'on':''}" data-v="${k}">${l} <span>${cnt}</span></button>`;
+  const kpi = (v,l,cls) => `<div class="kpi ${cls||''}"><b>${v}</b>${l}</div>`;
+  const chips = allSt().filter(x => counts[x]).map(x => `<button class="chip ${st===x?'on':''}" data-s="${esc(x)}" style="--sc:${col(x)}"><i></i>${esc(x)} <b>${counts[x]}</b></button>`).join('');
+  const card = c => { const cs = contactsOf(c.id), f = c.next_follow_up;
+    return `<div class="card c cc" style="--sc:${col(c.status)}" data-id="${c.id}" role="button" tabindex="0">
+    <div class="row1"><div class="av">${esc([...(c.name||'?')][0])}</div><div class="meta"><b class="nm">${esc(c.name)}</b><span class="muted ell">${esc([c.city,c.company].filter(Boolean).join(' · '))}</span></div><span class="pill st">${esc(c.status)}</span></div>
+    <div class="row2">${f?`<span class="pill ${isLate(c)?'late':''}" title="${f}">📅 ${rel(f)}</span>`:''}${cs.length?`<span class="muted ell">👤 ${esc((cs[0].role?cs[0].role+': ':'')+cs[0].name)}${cs.length>1?' +'+(cs.length-1):''}</span>`:''}
+    <div class="ico">${c.phone?`<a href="tel:${esc(c.phone)}" aria-label="اتصال">📞</a><a target="_blank" rel="noopener" href="${wa(c.phone)}" aria-label="واتساب">💬</a>`:''}<a target="_blank" rel="noopener" href="${mapUrl(c)}" aria-label="الخريطة">📍</a></div></div></div>`; };
+  const emptyMsg = view==='due' && !q && !st ? 'لا توجد متابعات مستحقة الآن 🎉' : 'لا يوجد عملاء هنا.';
   app.innerHTML = `<div class="top"><div class="brand"><div class="logo">CT</div><h1>متابعة العملاء</h1></div>
-  <div class="acts"><button class="btn p" id="add">+ عميل</button><button class="btn" id="im">استيراد</button><button class="btn" id="xl">تصدير Excel</button><input type="file" id="fi" class="hide" accept=".xlsx,.xls,.csv"><button class="btn" id="out">خروج</button></div></div>
-  <div class="stats">${stat('all',customers.length,'كل العملاء')}${stat('due',customers.filter(due).length,'متابعات مستحقة','var(--c-neg)')}${stat('won',customers.filter(c=>c.status==='تم البيع').length,'تم البيع','var(--c-won)')}</div>
-  <div class="tools"><input id="q" type="search" placeholder="ابحث بالاسم أو الشركة أو الهاتف" value="${esc(q)}"><select id="st"><option value="">كل الحالات</option>${allSt().map(s=>`<option ${s===st?'selected':''}>${esc(s)}</option>`).join('')}</select></div>
-  ${list.length ? list.map(c => `<div class="card c" style="--sc:${col(c.status)}"><div class="row"><div class="who"><div class="av">${esc([...(c.name||'?')][0])}</div><div><h2>${esc(c.name)}</h2><span class="muted">${esc([c.company,c.city].filter(Boolean).join(' - '))}</span></div></div>
-    <span class="pill st">${esc(c.status)}</span></div>
-    <div class="row"><span class="muted" dir="ltr">${esc(c.phone)}</span>${c.next_follow_up?`<span class="pill ${late(c)?'late':''}" title="${c.next_follow_up}">متابعة: ${rel(c.next_follow_up)}</span>`:''}</div>
-    ${contactsOf(c.id).length?`<div class="muted">👤 ${contactsOf(c.id).slice(0,2).map(p => esc((p.role?p.role+': ':'')+p.name)).join(' · ')}${contactsOf(c.id).length>2?' +'+(contactsOf(c.id).length-2):''}</div>`:''}
-    <div class="acts">${c.phone?`<a class="btn s" href="tel:${esc(c.phone)}">اتصال</a><a class="btn s" target="_blank" rel="noopener" href="${wa(c.phone)}">واتساب</a>`:''}<a class="btn s" target="_blank" rel="noopener" href="${mapUrl(c)}">📍 الخريطة</a><button class="btn s p" data-id="${c.id}">فتح وتسجيل متابعة</button></div></div>`).join('')
-    : '<div class="card empty">لا يوجد عملاء هنا.<br>اضغط "+ عميل" لإضافة أول عميل.</div>'}`;
+  <details class="menu" id="mn"><summary class="btn" aria-label="القائمة">⋯</summary><div class="pop"><button class="btn" id="im">استيراد</button><button class="btn" id="xl">تصدير Excel</button><button class="btn" id="out">خروج</button></div></details></div>
+  <input type="file" id="fi" class="hide" accept=".xlsx,.xls,.csv">
+  <section class="dash"><div class="dh"><b>لوحة التحكم</b><button class="btn s" id="dt">${dashOpen?'إخفاء':'إظهار'}</button></div>
+  ${dashOpen ? `<div class="kpis">${kpi(lateN,'متأخرة',lateN?'bad':'')}${kpi(n(c => c.next_follow_up===t && isOpen(c)),'اليوم')}${kpi(n(c => isOpen(c) && c.next_follow_up > t && c.next_follow_up <= wk),'خلال 7 أيام')}${kpi(customers.length,'كل العملاء')}</div>
+  <div class="chips">${chips}</div>${lateN?`<button class="btn s" id="rs">إعادة جدولة المتأخرة (${lateN})</button>`:''}` : ''}</section>
+  <div class="tabs">${tab('due','المستحقة',n(isDue))}${tab('all','الكل',customers.length)}${tab('lead','محتملون',counts['عميل محتمل']||0)}${tab('won','تم البيع',counts['تم البيع']||0)}</div>
+  <input id="q" type="search" placeholder="ابحث بالاسم أو الشركة أو الهاتف أو الشخص" value="${esc(q)}">
+  ${st?`<div class="muted">الفلتر: ${esc(st)} — اضغط الحالة مرة أخرى لإلغائه</div>`:''}
+  ${list.length ? list.map(card).join('') : `<div class="card empty">${emptyMsg}</div>`}
+  <button class="fab" id="add">+ عميل</button>`;
   $('#add').onclick = () => openCustomer();
-  $('#xl').onclick = exportXlsx; $('#im').onclick = () => $('#fi').click(); $('#fi').onchange = importFile;
-  $('#out').onclick = async () => { await sb.auth.signOut(); customers = []; loginView(); };
+  $('#xl').onclick = () => { $('#mn').open = false; exportXlsx(); };
+  $('#im').onclick = () => { $('#mn').open = false; $('#fi').click(); };
+  $('#fi').onchange = importFile;
+  $('#out').onclick = async () => { await sb.auth.signOut(); customers = []; contacts = []; loginView(); };
   $('#q').oninput = e => { q = e.target.value; render(); const i = $('#q'); i.focus(); i.setSelectionRange(q.length,q.length); };
-  $('#st').onchange = e => { st = e.target.value; render(); };
-  app.querySelectorAll('.stat').forEach(b => b.onclick = () => { view = b.dataset.v; render(); });
-  app.querySelectorAll('[data-id]').forEach(b => b.onclick = () => openCustomer(b.dataset.id));
+  app.querySelectorAll('.tab').forEach(b => b.onclick = () => { view = b.dataset.v; render(); });
+  app.querySelectorAll('.chip').forEach(b => b.onclick = () => { const x = b.dataset.s; st = st===x ? '' : x; if(st) view = 'all'; render(); });
+  $('#dt').onclick = () => { dashOpen = !dashOpen; try{ localStorage.setItem('dash', dashOpen?'1':'0'); }catch(e){} render(); };
+  const rs = $('#rs'); if(rs) rs.onclick = rescheduleLate;
+  app.querySelectorAll('.cc').forEach(el => { const go = () => openCustomer(el.dataset.id);
+    el.onclick = e => { if(!e.target.closest('a')) go(); }; el.onkeydown = e => { if(e.key==='Enter') go(); }; });
+}
+
+async function rescheduleLate(){
+  const list = customers.filter(isLate).sort((a,b) => a.next_follow_up.localeCompare(b.next_follow_up));
+  if(!list.length) return;
+  const n = parseInt(prompt('كم عميل تتابع يوميًا؟ (يتم التوزيع من اليوم بدون أيام الجمعة)', '5'), 10);
+  if(!n || n < 1) return;
+  if(!confirm('سيتم تغيير موعد المتابعة لـ ' + list.length + ' عميل. متابعة؟')) return;
+  const d = new Date(); let slot = 0; const jobs = [];
+  for(const c of list){
+    while(d.getDay() === 5) d.setDate(d.getDate() + 1);
+    jobs.push(sb.from('customers').update({ next_follow_up: d.toLocaleDateString('en-CA') }).eq('id', c.id));
+    if(++slot >= n){ slot = 0; d.setDate(d.getDate() + 1); }
+  }
+  const res = await Promise.all(jobs), bad = res.find(r => r.error);
+  if(bad) alert('تعذر تحديث بعض العملاء: ' + bad.error.message);
+  loadAll();
 }
 
 async function importFile(e){
